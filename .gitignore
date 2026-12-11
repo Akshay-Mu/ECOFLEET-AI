@@ -1,0 +1,26 @@
+# Python & Virtual Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Flask Instance & Database
+instance/
+*.db
+*.sqlite3
+
+# Environment Variables
+.env
+
+# Testing & Caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}EcoFleet AI{% endblock %} | Urban Fleet Optimization</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  {% block head_extra %}{% endblock %}
+</head>
+<body>
+  <!-- Sidebar -->
+  <aside id="ecoSidebar" class="eco-sidebar">
+    <div class="eco-brand">
+      <div class="eco-brand-title">
+        <span class="eco-brand-badge"><i class="bi bi-ev-front-fill"></i></span>
+        <span>EcoFleet AI</span>
+      </div>
+      <div class="eco-tagline">Smarter Routes. Less Fuel. Greener Cities.</div>
+    </div>
+
+    <nav class="eco-nav">
+      <div class="eco-nav-section">Overview</div>
+      <a class="eco-nav-link {% if active_page == 'dashboard' %}active{% endif %}" href="{{ url_for('pages.dashboard') }}">
+        <i class="bi bi-speedometer2"></i> Dashboard
+      </a>
+
+      <div class="eco-nav-section">Fleet & Operations</div>
+      <a class="eco-nav-link {% if active_page == 'fleet' %}active{% endif %}" href="{{ url_for('pages.fleet') }}">
+        <i class="bi bi-truck"></i> Fleet Management
+      </a>
+      <a class="eco-nav-link {% if active_page == 'collection_points' %}active{% endif %}" href="{{ url_for('pages.collection_points') }}">
+        <i class="bi bi-geo-alt"></i> Collection Points
+      </a>
+      <a class="eco-nav-link {% if active_page == 'depot' %}active{% endif %}" href="{{ url_for('pages.depot') }}">
+        <i class="bi bi-building"></i> Depot Management
+      </a>
+
+      <div class="eco-nav-section">Optimization & Maps</div>
+      <a class="eco-nav-link {% if active_page == 'planner' %}active{% endif %}" href="{{ url_for('pages.planner') }}">
+        <i class="bi bi-diagram-3"></i> Route Planner
+      </a>
+      <a class="eco-nav-link {% if active_page == 'map' %}active{% endif %}" href="{{ url_for('pages.route_map') }}">
+        <i class="bi bi-map"></i> Interactive Route Map
+      </a>
+
+      <div class="eco-nav-section">Sustainability & Analytics</div>
+      <a class="eco-nav-link {% if active_page == 'fuel_emissions' %}active{% endif %}" href="{{ url_for('pages.fuel_emissions') }}">
+        <i class="bi bi-fuel-pump"></i> Fuel & Carbon Calculator
+      </a>
+      <a class="eco-nav-link {% if active_page == 'comparison' %}active{% endif %}" href="{{ url_for('pages.comparison') }}">
+        <i class="bi bi-bar-chart-line"></i> Baseline vs Optimized
+      </a>
+      <a class="eco-nav-link {% if active_page == 'reports' %}active{% endif %}" href="{{ url_for('pages.reports') }}">
+        <i class="bi bi-file-earmark-bar-graph"></i> Reports & Exports
+      </a>
+
+      <div class="eco-nav-section">Administration</div>
+      <a class="eco-nav-link {% if active_page == 'settings' %}active{% endif %}" href="{{ url_for('pages.settings') }}">
+        <i class="bi bi-sliders"></i> Settings
+      </a>
+    </nav>
+
+    <div class="eco-sidebar-footer">
+      <div class="d-flex align-items-center justify-content-between mb-2">
+        <span><i class="bi bi-person-circle me-1"></i> {{ current_user.username }}</span>
+        <a href="{{ url_for('auth.logout') }}" class="text-decoration-none text-light small" title="Sign Out">
+          <i class="bi bi-box-arrow-right"></i> Logout
+        </a>
+      </div>
+      <button type="button" class="btn btn-sm btn-outline-light w-100" onclick="resetDemoDataAction()">
+        <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Demo Data
+      </button>
+    </div>
+  </aside>
+
+  <!-- Main Wrapper -->
+  <div class="eco-main">
+    <header class="eco-topbar">
+      <div class="d-flex align-items-center gap-2">
+        <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button" onclick="toggleSidebar()" aria-label="Toggle Menu">
+          <i class="bi bi-list fs-5"></i>
+        </button>
+        <div>
+          <h1 class="h5 mb-0 fw-bold text-dark">{% block page_heading %}EcoFleet AI{% endblock %}</h1>
+          <div class="small text-muted d-none d-sm-block">{% block page_subheading %}AI-Powered Urban Fleet Route, Fuel & Carbon Optimization{% endblock %}</div>
+        </div>
+      </div>
+
+      <div class="d-flex align-items-center gap-2">
+        <a href="{{ url_for('pages.planner') }}" class="btn btn-eco-primary btn-sm">
+          <i class="bi bi-plus-circle me-1"></i> Create New Route Plan
+        </a>
+      </div>
+    </header>
+
+    <main class="eco-content">
+      {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+          {% for category, msg in messages %}
+            <div class="alert alert-{{ category }} alert-dismissible fade show" role="alert">
+              {{ msg }}
+              <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+  <!-- Global Loading Overlay -->
+  <div id="globalLoader">
+    <div class="bg-white rounded-3 p-4 shadow text-center" style="min-width: 280px;">
+      <div class="spinner-border text-success mb-2" role="status"></div>
+      <div id="globalLoaderText" class="fw-semibold text-dark small">Processing...</div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toastContainer" class="toast-container position-fixed bottom-0 end-0 p-3" style="z-index: 2100;"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

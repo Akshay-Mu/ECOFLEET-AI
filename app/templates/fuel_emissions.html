@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}Fuel & Carbon Calculator{% endblock %}
+{% block page_heading %}Fuel Consumption & Carbon Emission Calculator{% endblock %}
+{% block page_subheading %}Transparent load-adjusted fuel/energy estimation and tailpipe vs grid CO₂e accounting{% endblock %}
+
+{% block content %}
+<div class="eco-card mb-3">
+  <div class="eco-card-body py-2">
+    <form method="GET" action="{{ url_for('pages.fuel_emissions') }}" class="row g-2 align-items-center">
+      <div class="col-md-5">
+        <label class="form-label small fw-semibold mb-1">Inspect Saved Route Plan</label>
+        <select name="plan_id" class="form-select form-select-sm" onchange="this.form.submit()">
+          {% for p in plans %}
+          <option value="{{ p.id }}" {% if selected_plan and p.id == selected_plan.id %}selected{% endif %}>
+            {{ p.plan_code }} — {{ p.name }} ({{ p.planning_date.isoformat() }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-7 small text-muted pt-md-3">
+        <strong>Formula:</strong> Segment Fuel = <code>(Segment Dist / 100) × Vehicle Rate × (1 + α × Load Ratio)</code> &nbsp;|&nbsp;
+        <strong>Emissions:</strong> <code>Fuel/Energy × Emission Factor</code>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if selected_plan %}
+  {% set opt_res = selected_plan.results | selectattr("plan_type", "equalto", "optimized") | first %}
+  {% set base_res = selected_plan.results | selectattr("plan_type", "equalto", "baseline") | first %}
+  {% set assumptions = selected_plan.get_assumptions() %}
+  {% set opt_routes = selected_plan.vehicle_routes | selectattr("plan_type", "equalto", "optimized") | list %}
+
+  <!-- Summary Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Est. CO₂e (Optimized)</div>
+        <div class="kpi-value text-success">{{ opt_res.total_emissions_kg | round(2) }} kg</div>
+        <div class="kpi-sub">Baseline: {{ base_res.total_emissions_kg | round(2) }} kg CO₂e</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label">Tailpipe Emissions</div>
+        <div class="kpi-value">{{ opt_res.tailpipe_emissions_kg | round(2) }} kg</div>
+        <div class="kpi-sub">Diesel, Petrol & CNG exhaust</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label">Grid Electricity Emissions</div>
+        <div class="kpi-value text-primary">{{ opt_res.electricity_emissions_kg | round(2) }} kg</div>
+        <div class="kpi-sub">Indirect EV charging (0 tailpipe)</div>
+      </div>
+    </div>
+    <div class="col-md-3">
+      <div class="kpi-card">
+        <div class="kpi-label">Intensity Metrics</div>
+        <div class="kpi-value fs-5">
+          {{ (opt_res.total_emissions_kg / opt_res.total_distance_km) | round(3) if opt_res.total_distance_km > 0 else 0 }} kg/km
+        </div>
+        <div class="kpi-sub">
+          {{ (opt_res.total_emissions_kg / opt_res.assigned_points_count) | round(2) if opt_res.assigned_points_count > 0 else 0 }} kg CO₂e / collection point
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="alert alert-info small mb-4">
+    <i class="bi bi-info-circle-fill me-1"></i>
+    <strong>Calculation Basis & Disclaimer:</strong> Fuel consumption uses each vehicle's configured rate combined with progressive segment waste-load assumptions (α = {{ assumptions.get('load_sensitivity_alpha', 0.25) }}). All carbon figures are <strong>estimates</strong> based on the configured emission factors below.
+  </div>
+
+  <!-- Vehicle Breakdown -->
+  <div class="eco-card mb-4">
+    <div class="eco-card-header">
+      <span><i class="bi bi-fuel-pump me-1 text-warning"></i> Vehicle-Wise Fuel & Emission Breakdown (Optimized Plan)</span>
+    </div>
+    <div class="eco-card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover mb-0 small">
+          <thead>
+            <tr>
+              <th>Vehicle</th>
+              <th>Fuel Type</th>
+              <th>Distance</th>
+              <th>Fuel / Energy Used</th>
+              <th>Fuel Cost</th>
+              <th>Emission Scope</th>
+              <th>Est. CO₂e</th>
+              <th>CO₂e / km</th>
+              <th>Segments</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for vr in opt_routes %}
+            <tr>
+              <td class="fw-semibold">{{ vr.vehicle_name_snapshot }}</td>
+              <td><span class="badge badge-fuel-{{ vr.fuel_type_snapshot }}">{{ vr.fuel_type_snapshot }}</span></td>
+              <td>{{ vr.total_distance_km | round(2) }} km</td>
+              <td><strong>{{ vr.fuel_consumed | round(2) }} {{ vr.fuel_unit }}</strong></td>
+              <td>{{ currency_symbol }}{{ vr.fuel_cost | round(2) }}</td>
+              <td>
+                {% if vr.is_electricity_emission %}
+                  <span class="badge bg-info-subtle text-info-emphasis border">Indirect Grid (0 Tailpipe)</span>
+                {% else %}
+                  <span class="badge bg-secondary-subtle text-dark border">Direct Tailpipe</span>
+                {% endif %}
+              </td>
+              <td class="fw-bold text-success">{{ vr.emissions_kg | round(2) }} kg</td>
+              <td>{{ (vr.emissions_kg / vr.total_distance_km) | round(3) if vr.total_distance_km > 0 else 0 }} kg/km</td>
+              <td>
+                <button class="btn btn-sm btn-outline-primary py-0 px-2" type="button" data-bs-toggle="collapse" data-bs-target="#seg{{ vr.id }}">
+                  View Load Segments
+                </button>
+              </td>
+            </tr>
+            <tr class="collapse" id="seg{{ vr.id }}">
+              <td colspan="9" class="bg-light p-3">
+                <div class="fw-semibold mb-2">Segment-Level Load-Adjusted Fuel Calculation — {{ vr.vehicle_name_snapshot }}</div>
+                <table class="table table-sm table-bordered bg-white mb-0" style="font-size: 0.78rem;">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Segment</th>
+                      <th>Dist (km)</th>
+                      <th>Carried Load (kg)</th>
+                      <th>Load Ratio</th>
+                      <th>Load Factor (1 + α·r)</th>
+                      <th>Unloaded Base</th>
+                      <th>Adjusted Fuel Used</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for seg in vr.to_dict()['segments'] %}
+                    <tr>
+                      <td>{{ seg.segment_index }}</td>
+                      <td>{{ seg.from_name }} → {{ seg.to_name }}</td>
+                      <td>{{ seg.distance_km }}</td>
+                      <td>{{ seg.load_carried_kg }} kg</td>
+                      <td>{{ seg.load_ratio_pct }}%</td>
+                      <td>×{{ seg.load_adjustment_factor }}</td>
+                      <td>{{ seg.base_fuel_unloaded }} {{ seg.fuel_unit }}</td>
+                      <td class="fw-bold">{{ seg.fuel_used }} {{ seg.fuel_unit }}</td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% endif %}
+
+<!-- Configurable Emission Factors -->
+<div class="eco-card">
+  <div class="eco-card-header">
+    <span><i class="bi bi-sliders me-1 text-success"></i> Configurable Carbon Emission Factors</span>
+    <button class="btn btn-sm btn-eco-primary" onclick="saveEmissionFactors()">Save Emission Factors</button>
+  </div>
+  <div class="eco-card-body">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle small mb-2">
+        <thead>
+          <tr>
+            <th>Fuel / Energy</th>
+            <th>Scope</th>
+            <th>Factor (kg CO₂e per unit)</th>
+            <th>Source / Reference</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ef in emission_factors %}
+          <tr data-ef-fuel="{{ ef.fuel_type }}">
+            <td><span class="badge badge-fuel-{{ ef.fuel_type }}">{{ ef.fuel_type }}</span></td>
+            <td>{{ 'Indirect Grid Electricity' if ef.emission_scope == 'electricity_indirect' else 'Direct Tailpipe' }}</td>
+            <td style="width: 190px;">
+              <div class="input-group input-group-sm">
+                <input type="number" class="form-control ef-val" step="0.01" min="0" value="{{ ef.factor_kg_co2e_per_unit }}">
+                <span class="input-group-text">kg/{{ ef.unit }}</span>
+              </div>
+            </td>
+            <td>
+              <input type="text" class="form-control form-control-sm ef-ref" value="{{ ef.source_reference }}">
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="form-check small">
+      <input class="form-check-input" type="checkbox" id="syncVehiclesEf" checked>
+      <label class="form-check-label text-muted" for="syncVehiclesEf">
+        Also update matching active/inactive vehicles' emission factors in Fleet Management (takes effect on new route plans).
+      </label>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function saveEmissionFactors() {
+  const rows = document.querySelectorAll('tr[data-ef-fuel]');
+  const factors = Array.from(rows).map(row => ({
+    fuel_type: row.dataset.efFuel,
+    factor_kg_co2e_per_unit: parseFloat(row.querySelector('.ef-val').value),
+    source_reference: row.querySelector('.ef-ref').value.trim()
+  }));
+  const sync_vehicles = document.getElementById('syncVehiclesEf').checked;
+  try {
+    await apiJson('/api/emission-factors', {
+      method: 'PUT',
+      body: JSON.stringify({ factors, sync_vehicles })
+    });
+    showToast('Emission factors saved.', 'success');
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+</script>
+{% endblock %}

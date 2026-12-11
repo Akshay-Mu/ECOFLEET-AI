@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Depot Management{% endblock %}
+{% block page_heading %}Depot Management{% endblock %}
+{% block page_subheading %}Configure vehicle starting and ending depot locations via address search or interactive map selection{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="eco-card mb-3">
+      <div class="eco-card-header">
+        <span><i class="bi bi-building me-1 text-success"></i> <span id="depotFormTitle">Add / Edit Depot</span></span>
+        <button class="btn btn-sm btn-outline-secondary" type="button" onclick="resetDepotForm()">New Depot</button>
+      </div>
+      <div class="eco-card-body">
+        <form onsubmit="saveDepot(event)">
+          <input type="hidden" id="dId">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Depot Name *</label>
+            <input type="text" id="dName" class="form-control" required placeholder="e.g. Central Municipal Depot">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Address Search (Nominatim) *</label>
+            <div class="input-group">
+              <input type="text" id="dAddress" class="form-control" required placeholder="Search address or click map...">
+              <button class="btn btn-outline-secondary" type="button" onclick="searchDepotAddress()">
+                <i class="bi bi-search"></i> Search
+              </button>
+            </div>
+            <div id="dGeoResults" class="list-group mt-1 small"></div>
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Latitude *</label>
+              <input type="number" id="dLat" class="form-control" step="any" min="-90" max="90" required onchange="updateDepotPin()">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Longitude *</label>
+              <input type="number" id="dLng" class="form-control" step="any" min="-180" max="180" required onchange="updateDepotPin()">
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Shift Start *</label>
+              <input type="time" id="dShiftStart" class="form-control" value="06:00" required>
+            </div>
+          </div>
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="dIsDefault" checked>
+            <label class="form-check-label small fw-semibold" for="dIsDefault">Set as Primary Default Depot</label>
+          </div>
+          <button type="submit" class="btn btn-eco-primary w-100">
+            <i class="bi bi-check2-circle me-1"></i> Save Depot Location
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div class="eco-card">
+      <div class="eco-card-header"><span>Configured Depots</span></div>
+      <div class="eco-card-body p-0">
+        <div class="list-group list-group-flush small">
+          {% for d in depots %}
+          <div class="list-group-item d-flex justify-content-between align-items-start gap-2">
+            <div>
+              <div class="fw-semibold">
+                {{ d.name }}
+                {% if d.is_default %}<span class="badge text-bg-success ms-1">Default</span>{% endif %}
+              </div>
+              <div class="text-muted">{{ d.address }}</div>
+              <div class="text-muted" style="font-size:0.75rem;">
+                Coords: {{ d.latitude | round(5) }}, {{ d.longitude | round(5) }} · Shift Start: {{ d.shift_start_time }}
+              </div>
+            </div>
+            <div class="d-flex gap-1">
+              <button class="btn btn-sm btn-outline-primary py-0 px-2" onclick='editDepot({{ d.to_dict() | tojson }})'>Edit</button>
+              {% if depots | length > 1 %}
+              <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteDepot({{ d.id }})"><i class="bi bi-trash"></i></button>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-map me-1 text-success"></i> Interactive Depot Location Picker</span>
+        <span class="small text-muted fw-normal">Click map to move depot coordinates</span>
+      </div>
+      <div class="eco-card-body">
+        <div id="depotMap" style="height: 540px; border-radius: 10px; border: 1px solid #e2e8f0;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DEPOTS = [{% for d in depots %}{{ d.to_dict() | tojson }},{% endfor %}];
+let depotMap, depotPin;
+
+document.addEventListener('DOMContentLoaded', () => {
+  const first = DEPOTS[0] || { latitude: {{ map_center_lat }}, longitude: {{ map_center_lng }} };
+  depotMap = L.map('depotMap').setView([first.latitude, first.longitude], {{ map_default_zoom }});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(depotMap);
+
+  depotPin = L.marker([first.latitude, first.longitude], { draggable: true }).addTo(depotMap);
+  depotPin.on('dragend', async (e) => {
+    const pos = e.target.getLatLng();
+    setCoords(pos.lat, pos.lng);
+  });
+
+  depotMap.on('click', async (e) => {
+    setCoords(e.latlng.lat, e.latlng.lng);
+  });
+
+  if (DEPOTS.length) {
+    editDepot(DEPOTS[0]);
+  }
+});
+
+async function setCoords(lat, lng) {
+  document.getElementById('dLat').value = Number(lat).toFixed(6);
+  document.getElementById('dLng').value = Number(lng).toFixed(6);
+  depotPin.setLatLng([lat, lng]);
+  try {
+    const rev = await apiJson(`/api/reverse-geocode?lat=${lat}&lng=${lng}`);
+    if (rev.address) document.getElementById('dAddress').value = rev.address;
+  } catch (_) {}
+}
+
+function updateDepotPin() {
+  const lat = parseFloat(document.getElementById('dLat').value);
+  const lng = parseFloat(document.getElementById('dLng').value);
+  if (!isNaN(lat) && !isNaN(lng)) {
+    depotPin.setLatLng([lat, lng]);
+    depotMap.panTo([lat, lng]);
+  }
+}
+
+function editDepot(d) {
+  document.getElementById('depotFormTitle').textContent = `Editing: ${d.name}`;
+  document.getElementById('dId').value = d.id;
+  document.getElementById('dName').value = d.name;
+  document.getElementById('dAddress').value = d.address;
+  document.getElementById('dLat').value = d.latitude;
+  document.getElementById('dLng').value = d.longitude;
+  document.getElementById('dShiftStart').value = d.shift_start_time || '06:00';
+  document.getElementById('dIsDefault').checked = !!d.is_default;
+  depotPin.setLatLng([d.latitude, d.longitude]);
+  depotMap.setView([d.latitude, d.longitude], 13);
+}
+
+function resetDepotForm() {
+  document.getElementById('depotFormTitle').textContent = 'Add New Depot';
+  document.getElementById('dId').value = '';
+  document.getElementById('dName').value = '';
+  document.getElementById('dAddress').value = '';
+  document.getElementById('dShiftStart').value = '06:00';
+  document.getElementById('dIsDefault').checked = true;
+}
+
+async function searchDepotAddress() {
+  const q = document.getElementById('dAddress').value.trim();
+  const box = document.getElementById('dGeoResults');
+  box.innerHTML = '<div class="list-group-item text-muted">Searching...</div>';
+  try {
+    const res = await apiJson(`/api/geocode?q=${encodeURIComponent(q)}`);
+    if (!res.results || !res.results.length) {
+      box.innerHTML = '<div class="list-group-item text-muted">No matching address found.</div>';
+      return;
+    }
+    box.innerHTML = res.results.map(r => `
+      <button type="button" class="list-group-item list-group-item-action"
+        onclick='pickDepotGeo(${r.latitude}, ${r.longitude}, ${JSON.stringify(r.display_name)})'>
+        ${escapeHtml(r.display_name)}
+      </button>
+    `).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="list-group-item text-danger">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function pickDepotGeo(lat, lng, addr) {
+  document.getElementById('dLat').value = lat.toFixed(6);
+  document.getElementById('dLng').value = lng.toFixed(6);
+  document.getElementById('dAddress').value = addr;
+  document.getElementById('dGeoResults').innerHTML = '';
+  depotPin.setLatLng([lat, lng]);
+  depotMap.setView([lat, lng], 14);
+}
+
+async function saveDepot(e) {
+  e.preventDefault();
+  const id = document.getElementById('dId').value;
+  const payload = {
+    name: document.getElementById('dName').value.trim(),
+    address: document.getElementById('dAddress').value.trim(),
+    latitude: parseFloat(document.getElementById('dLat').value),
+    longitude: parseFloat(document.getElementById('dLng').value),
+    shift_start_time: document.getElementById('dShiftStart').value || '06:00',
+    is_default: document.getElementById('dIsDefault').checked
+  };
+  try {
+    if (id) {
+      await apiJson(`/api/depots/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+      showToast('Depot updated.', 'success');
+    } else {
+      await apiJson('/api/depots', { method: 'POST', body: JSON.stringify(payload) });
+      showToast('Depot created.', 'success');
+    }
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+async function deleteDepot(id) {
+  if (!confirm('Delete this depot?')) return;
+  try {
+    await apiJson(`/api/depots/${id}`, { method: 'DELETE' });
+    showToast('Depot deleted.', 'success');
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+</script>
+{% endblock %}

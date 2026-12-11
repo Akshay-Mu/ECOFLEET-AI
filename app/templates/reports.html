@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Reports & Analytics{% endblock %}
+{% block page_heading %}Reports & Analytics{% endblock %}
+{% block page_subheading %}Export CSV and PDF optimization reports or print detailed operational audit summaries{% endblock %}
+
+{% block content %}
+<div class="eco-card mb-3 no-print">
+  <div class="eco-card-body py-2">
+    <div class="row g-2 align-items-center">
+      <div class="col-md-5">
+        <form method="GET" action="{{ url_for('pages.reports') }}">
+          <label class="form-label small fw-semibold mb-1">Select Route Plan Report</label>
+          <select name="plan_id" class="form-select form-select-sm" onchange="this.form.submit()">
+            {% for p in plans %}
+            <option value="{{ p.id }}" {% if selected_plan and p.id == selected_plan.id %}selected{% endif %}>
+              {{ p.plan_code }} — {{ p.name }} ({{ p.planning_date.isoformat() }})
+            </option>
+            {% endfor %}
+          </select>
+        </form>
+      </div>
+      {% if selected_plan %}
+      <div class="col-md-7 text-md-end pt-md-3 d-flex flex-wrap justify-content-md-end gap-2">
+        <a href="/api/plans/{{ selected_plan.id }}/export-csv" class="btn btn-sm btn-outline-secondary">
+          <i class="bi bi-filetype-csv me-1"></i> Export CSV
+        </a>
+        <a href="/api/plans/{{ selected_plan.id }}/export-pdf" class="btn btn-sm btn-eco-primary">
+          <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF Report
+        </a>
+        <button type="button" class="btn btn-sm btn-eco-navy" onclick="window.print()">
+          <i class="bi bi-printer me-1"></i> Print Report
+        </button>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if selected_plan %}
+  {% set assumptions = selected_plan.get_assumptions() %}
+  {% set opt_res = selected_plan.results | selectattr("plan_type", "equalto", "optimized") | first %}
+  {% set base_res = selected_plan.results | selectattr("plan_type", "equalto", "baseline") | first %}
+  {% set opt_routes = selected_plan.vehicle_routes | selectattr("plan_type", "equalto", "optimized") | list %}
+
+  <div class="eco-card">
+    <div class="eco-card-body p-4">
+      <div class="d-flex justify-content-between align-items-start border-bottom pb-3 mb-3">
+        <div>
+          <h4 class="fw-bold mb-1 text-dark">EcoFleet AI — Operational Optimization Report</h4>
+          <div class="small text-success fw-semibold">Smarter Routes. Less Fuel. Greener Cities.</div>
+        </div>
+        <div class="text-end small">
+          <div><strong>Plan Code:</strong> {{ selected_plan.plan_code }}</div>
+          <div><strong>Planning Date:</strong> {{ selected_plan.planning_date.isoformat() }}</div>
+          <div><strong>Generated:</strong> {{ selected_plan.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</div>
+        </div>
+      </div>
+
+      <!-- Depot & Metadata -->
+      <div class="row g-3 mb-4 small">
+        <div class="col-md-6">
+          <div class="p-3 bg-light rounded border h-100">
+            <div class="fw-bold text-uppercase text-muted mb-1" style="font-size:0.72rem;">Depot Details</div>
+            <div class="fw-semibold">{{ selected_plan.depot.name }}</div>
+            <div>{{ selected_plan.depot.address }}</div>
+            <div class="text-muted">Coordinates: {{ selected_plan.depot.latitude | round(5) }}, {{ selected_plan.depot.longitude | round(5) }} · Shift Start: {{ selected_plan.depot.shift_start_time }}</div>
+          </div>
+        </div>
+        <div class="col-md-6">
+          <div class="p-3 bg-light rounded border h-100">
+            <div class="fw-bold text-uppercase text-muted mb-1" style="font-size:0.72rem;">Optimization Configuration</div>
+            <div><strong>Plan Name:</strong> {{ selected_plan.name }}</div>
+            <div><strong>Priority Objective:</strong> {{ selected_plan.priority_mode.replace('_', ' ').title() }}</div>
+            <div><strong>Routing Engine:</strong> {{ 'OpenStreetMap OSRM Road Network' if selected_plan.routing_source == 'osrm' else 'Approximate Haversine Fallback' }}</div>
+          </div>
+        </div>
+      </div>
+
+      {% if selected_plan.routing_warning %}
+      <div class="alert alert-warning small mb-3">
+        <strong>Routing Notice:</strong> {{ selected_plan.routing_warning }}
+      </div>
+      {% endif %}
+
+      <!-- Comparison Summary -->
+      <h6 class="fw-bold text-dark mb-2">1. Baseline vs Optimized Summary</h6>
+      <div class="table-responsive mb-4">
+        <table class="table table-bordered table-sm small mb-0">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Baseline</th>
+              <th>Optimized</th>
+              <th>Savings (Baseline − Optimized)</th>
+              <th>Savings (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for key in ['distance', 'travel_time', 'fuel_cost', 'operating_cost', 'emissions'] %}
+              {% set item = comparison.get(key) %}
+              {% if item %}
+              <tr>
+                <td class="fw-semibold">{{ item.label }}</td>
+                <td>{% if item.unit == 'currency' %}{{ currency_symbol }}{{ item.baseline }}{% else %}{{ item.baseline }} {{ item.unit }}{% endif %}</td>
+                <td class="fw-bold">{% if item.unit == 'currency' %}{{ currency_symbol }}{{ item.optimized }}{% else %}{{ item.optimized }} {{ item.unit }}{% endif %}</td>
+                <td>{% if item.unit == 'currency' %}{{ currency_symbol }}{{ item.savings }}{% else %}{{ item.savings }} {{ item.unit }}{% endif %}</td>
+                <td>{{ item.savings_pct }}%</td>
+              </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Vehicle Performance -->
+      <h6 class="fw-bold text-dark mb-2">2. Vehicle-Wise Performance, Fuel & Emissions (Optimized)</h6>
+      <div class="table-responsive mb-4">
+        <table class="table table-bordered table-sm small mb-0">
+          <thead>
+            <tr>
+              <th>Vehicle</th>
+              <th>Reg. No.</th>
+              <th>Fuel</th>
+              <th>Waste / Cap</th>
+              <th>Distance</th>
+              <th>Shift Time</th>
+              <th>Fuel Used</th>
+              <th>Op. Cost</th>
+              <th>Est. CO₂e</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for vr in opt_routes %}
+            <tr>
+              <td class="fw-semibold">{{ vr.vehicle_name_snapshot }}</td>
+              <td>{{ vr.vehicle_reg_snapshot }}</td>
+              <td>{{ vr.fuel_type_snapshot }}</td>
+              <td>{{ vr.total_waste_kg | round(0) | int }} / {{ vr.capacity_kg_snapshot | round(0) | int }} kg ({{ vr.utilization_pct | round(1) }}%)</td>
+              <td>{{ vr.total_distance_km | round(2) }} km</td>
+              <td>{{ vr.total_duration_min | round(0) | int }} min</td>
+              <td>{{ vr.fuel_consumed | round(2) }} {{ vr.fuel_unit }}</td>
+              <td>{{ currency_symbol }}{{ vr.operating_cost | round(2) }}</td>
+              <td>{{ vr.emissions_kg | round(2) }} kg</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Route Details -->
+      <h6 class="fw-bold text-dark mb-2">3. Route Stop Sequences</h6>
+      <div class="mb-4 small">
+        {% for vr in opt_routes %}
+        <div class="p-2 bg-light border rounded mb-2">
+          <strong>{{ vr.vehicle_name_snapshot }}:</strong>
+          {{ vr.stops | map(attribute='location_name') | join(' → ') }}
+        </div>
+        {% endfor %}
+      </div>
+
+      <!-- Methodology & Emission Factors -->
+      <h6 class="fw-bold text-dark mb-2">4. Methodology, Assumptions & Emission Factors</h6>
+      <div class="small text-muted">
+        <ul class="mb-2">
+          <li><strong>Fuel Estimation:</strong> Segment-by-segment calculation using <code>(Segment Distance / 100) × Vehicle Consumption Rate × (1 + {{ assumptions.get('load_sensitivity_alpha', 0.25) }} × Load Ratio)</code>.</li>
+          <li><strong>Operating Cost:</strong> Fuel/electricity cost plus crew & overhead rate of <code>{{ currency_symbol }}{{ assumptions.get('driver_hourly_cost', 180.0) }}/hr</code>.</li>
+          <li><strong>Traffic Assumption:</strong> {{ assumptions.get('no_live_traffic', 'Free-flow travel speeds; no live traffic data used.') }}</li>
+          <li><strong>Carbon Estimates:</strong> All CO₂e figures are estimates based on the configured emission factors below. Electric vehicle emissions reflect indirect grid electricity generation rather than tailpipe exhaust.</li>
+        </ul>
+        <table class="table table-bordered table-sm mb-0">
+          <thead>
+            <tr>
+              <th>Fuel Type</th>
+              <th>Factor</th>
+              <th>Scope</th>
+              <th>Reference</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ef in assumptions.get('emission_factors', []) %}
+            <tr>
+              <td>{{ ef.fuel_type }}</td>
+              <td>{{ ef.factor_kg_co2e_per_unit }} kg CO₂e/{{ ef.unit }}</td>
+              <td>{{ ef.emission_scope }}</td>
+              <td>{{ ef.source_reference }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+{% else %}
+  <div class="eco-card"><div class="eco-card-body text-center text-muted py-5">No saved route plans available for reporting.</div></div>
+{% endif %}
+{% endblock %}

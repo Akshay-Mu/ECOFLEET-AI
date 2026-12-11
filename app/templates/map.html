@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+{% block title %}Interactive Route Map{% endblock %}
+{% block page_heading %}Interactive Route Map{% endblock %}
+{% block page_subheading %}Visualize OSRM road routes, depot, collection stop order, and baseline vs optimized paths{% endblock %}
+
+{% block content %}
+<div class="eco-card mb-3">
+  <div class="eco-card-body py-2">
+    <div class="row g-2 align-items-center">
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1">Selected Route Plan</label>
+        <select id="mapPlanSelect" class="form-select form-select-sm" onchange="loadSelectedPlan()">
+          {% for p in plans %}
+          <option value="{{ p.id }}" {% if selected_plan and p.id == selected_plan.id %}selected{% endif %}>
+            {{ p.plan_code }} — {{ p.name }} ({{ p.planning_date.isoformat() }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold mb-1">View Mode</label>
+        <div class="btn-group btn-group-sm w-100" role="group">
+          <input type="radio" class="btn-check" name="planVariant" id="modeOpt" value="optimized" checked onchange="renderMapRoutes()">
+          <label class="btn btn-outline-success" for="modeOpt">Optimized Plan (OR-Tools)</label>
+          <input type="radio" class="btn-check" name="planVariant" id="modeBase" value="baseline" onchange="renderMapRoutes()">
+          <label class="btn btn-outline-secondary" for="modeBase">Baseline Plan</label>
+        </div>
+      </div>
+      <div class="col-md-4 text-md-end pt-md-3">
+        <button class="btn btn-sm btn-outline-primary" onclick="fitAllRoutes()">
+          <i class="bi bi-arrows-fullscreen me-1"></i> Fit All Routes
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="mapFallbackWarning" class="alert alert-warning d-none mb-3 small"></div>
+
+<div class="row g-3">
+  <div class="col-lg-9">
+    <div class="eco-card">
+      <div class="eco-card-body p-2">
+        <div id="routeMapCanvas" class="eco-map-large"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-3">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-layers me-1"></i> Vehicle Routes</span>
+      </div>
+      <div class="eco-card-body">
+        <div class="small text-muted mb-2">Toggle visibility or click a vehicle to highlight its route.</div>
+        <div id="vehicleLegendList" class="d-grid gap-2"></div>
+        <hr>
+        <div id="selectedStopInfo" class="small text-muted">
+          Click any stop marker or vehicle card to inspect distance, travel time, and waste load details.
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let routeMap, routeLayerGroup, markerLayerGroup;
+let activePlanData = {{ selected_plan.to_dict(include_routes=True) | tojson if selected_plan else 'null' }};
+let visibleVehicles = {};
+let highlightedVehicleId = null;
+
+document.addEventListener('DOMContentLoaded', () => {
+  routeMap = L.map('routeMapCanvas').setView([{{ map_center_lat }}, {{ map_center_lng }}], {{ map_default_zoom }});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(routeMap);
+
+  routeLayerGroup = L.layerGroup().addTo(routeMap);
+  markerLayerGroup = L.layerGroup().addTo(routeMap);
+
+  if (activePlanData) {
+    initPlanState(activePlanData);
+    renderMapRoutes();
+    fitAllRoutes();
+  }
+});
+
+function initPlanState(plan) {
+  visibleVehicles = {};
+  highlightedVehicleId = null;
+  const routes = [...(plan.routes?.optimized || []), ...(plan.routes?.baseline || [])];
+  routes.forEach(r => visibleVehicles[r.vehicle_id] = true);
+
+  const warnBox = document.getElementById('mapFallbackWarning');
+  if (plan.routing_source === 'fallback_haversine') {
+    warnBox.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i> <strong>Approximate Geometry Warning:</strong> ${escapeHtml(plan.routing_warning)}`;
+    warnBox.classList.remove('d-none');
+  } else {
+    warnBox.classList.add('d-none');
+  }
+}
+
+async function loadSelectedPlan() {
+  const id = document.getElementById('mapPlanSelect').value;
+  if (!id) return;
+  showLoader('Loading route geometry...');
+  try {
+    const res = await apiJson(`/api/plans/${id}`);
+    activePlanData = res.plan;
+    initPlanState(activePlanData);
+    renderMapRoutes();
+    fitAllRoutes();
+  } catch (err) {
+    showToast(err.message, 'danger');
+  } finally {
+    hideLoader();
+  }
+}
+
+function renderMapRoutes() {
+  if (!activePlanData) return;
+  routeLayerGroup.clearLayers();
+  markerLayerGroup.clearLayers();
+
+  const variant = document.querySelector('input[name="planVariant"]:checked').value;
+  const routes = activePlanData.routes?.[variant] || [];
+  const depot = activePlanData.depot;
+  const shiftStart = depot?.shift_start_time || '06:00';
+
+  if (depot) {
+    L.marker([depot.latitude, depot.longitude], {
+      icon: L.divIcon({
+        className: 'depot-marker',
+        html: '<div style="background:#0f2537;color:#fff;padding:5px 9px;border-radius:7px;font-size:11px;font-weight:700;border:2px solid #10b981;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;"><i class="bi bi-building"></i> DEPOT</div>'
+      })
+    }).addTo(markerLayerGroup).bindPopup(`<strong>${escapeHtml(depot.name)}</strong><br>${escapeHtml(depot.address)}<br>Shift Start: ${escapeHtml(shiftStart)}`);
+  }
+
+  const legend = document.getElementById('vehicleLegendList');
+  legend.innerHTML = '';
+
+  routes.forEach(r => {
+    const isVisible = visibleVehicles[r.vehicle_id] !== false;
+    const isHighlighted = highlightedVehicleId === r.vehicle_id;
+
+    // Legend item
+    const card = document.createElement('div');
+    card.className = `p-2 rounded border small ${isHighlighted ? 'border-primary bg-primary-subtle' : 'bg-light'}`;
+    card.style.cursor = 'pointer';
+    card.innerHTML = `
+      <div class="d-flex align-items-center justify-content-between">
+        <div class="form-check mb-0">
+          <input class="form-check-input" type="checkbox" ${isVisible ? 'checked' : ''} onclick="event.stopPropagation(); toggleVehicleLayer(${r.vehicle_id}, this.checked)">
+          <span class="fw-semibold" style="color:${escapeHtml(r.route_color)};">●</span>
+          <span class="fw-semibold">${escapeHtml(r.vehicle_name)}</span>
+        </div>
+        <span class="badge bg-white text-dark border">${r.total_distance_km} km</span>
+      </div>
+      <div class="text-muted mt-1" style="font-size:0.74rem;">
+        ${r.travel_time_min} min drive · ${r.total_waste_kg} kg (${r.utilization_pct}%)
+      </div>
+    `;
+    card.onclick = () => {
+      highlightedVehicleId = (highlightedVehicleId === r.vehicle_id) ? null : r.vehicle_id;
+      renderMapRoutes();
+      document.getElementById('selectedStopInfo').innerHTML = `
+        <div class="fw-bold text-dark">${escapeHtml(r.vehicle_name)} (${escapeHtml(r.fuel_type)})</div>
+        <div>Distance: ${r.total_distance_km} km | Travel: ${r.travel_time_min} min</div>
+        <div>Total Shift: ${r.total_duration_min} min | Waste: ${r.total_waste_kg} kg</div>
+        <div>Fuel: ${r.fuel_consumed} ${escapeHtml(r.fuel_unit)} | CO₂e: ${r.emissions_kg} kg</div>
+      `;
+    };
+    legend.appendChild(card);
+
+    if (!isVisible) return;
+
+    // Draw polyline
+    if (r.geometry && r.geometry.length >= 2) {
+      const opacity = highlightedVehicleId ? (isHighlighted ? 0.95 : 0.25) : 0.85;
+      const weight = isHighlighted ? 6 : 4;
+      const poly = L.polyline(r.geometry, {
+        color: r.route_color,
+        weight: weight,
+        opacity: opacity,
+        dashArray: r.geometry_is_fallback ? '6, 6' : null
+      }).addTo(routeLayerGroup);
+
+      poly.bindPopup(`
+        <strong>${escapeHtml(r.vehicle_name)}</strong> (${escapeHtml(r.fuel_type)})<br>
+        Distance: ${r.total_distance_km} km<br>
+        Travel Time: ${r.travel_time_min} min<br>
+        Waste Load: ${r.total_waste_kg} kg (${r.utilization_pct}%)
+      `);
+    }
+
+    // Draw stop markers
+    (r.stops || []).forEach(s => {
+      if (s.stop_type !== 'collection') return;
+      const opacity = highlightedVehicleId ? (isHighlighted ? 1.0 : 0.35) : 1.0;
+      const icon = L.divIcon({
+        className: 'stop-num-pin',
+        html: `<div style="background:${escapeHtml(r.route_color)};color:#fff;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.4);opacity:${opacity};">${s.stop_sequence}</div>`,
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      });
+
+      L.marker([s.latitude, s.longitude], { icon }).addTo(markerLayerGroup).bindPopup(`
+        <strong>Stop #${s.stop_sequence}: ${escapeHtml(s.location_name)}</strong><br>
+        Vehicle: ${escapeHtml(r.vehicle_name)}<br>
+        ETA: ${formatMinutesAsClock(s.arrival_min, shiftStart)} (Depart ${formatMinutesAsClock(s.departure_min, shiftStart)})<br>
+        Waste Collected: ${s.waste_collected_kg} kg<br>
+        Cumulative Load: ${s.cumulative_load_kg} / ${r.capacity_kg} kg<br>
+        Leg from prev: ${s.distance_from_prev_km} km (${s.duration_from_prev_min} min)
+      `);
+    });
+  });
+}
+
+function toggleVehicleLayer(vehId, state) {
+  visibleVehicles[vehId] = state;
+  renderMapRoutes();
+}
+
+function fitAllRoutes() {
+  if (!activePlanData) return;
+  const pts = [];
+  if (activePlanData.depot) pts.push([activePlanData.depot.latitude, activePlanData.depot.longitude]);
+  const variant = document.querySelector('input[name="planVariant"]:checked').value;
+  (activePlanData.routes?.[variant] || []).forEach(r => {
+    (r.stops || []).forEach(s => pts.push([s.latitude, s.longitude]));
+  });
+  if (pts.length >= 2) {
+    routeMap.fitBounds(pts, { padding: [35, 35] });
+  }
+}
+</script>
+{% endblock %}

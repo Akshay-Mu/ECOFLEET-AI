@@ -1,0 +1,486 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_heading %}Operations Dashboard{% endblock %}
+{% block page_subheading %}Live fleet summary, route optimization metrics, and sustainability analytics{% endblock %}
+
+{% block content %}
+{% set opt_res = None %}
+{% set base_res = None %}
+{% if latest_plan %}
+  {% for r in latest_plan.results %}
+    {% if r.plan_type == 'optimized' %}{% set opt_res = r %}{% endif %}
+    {% if r.plan_type == 'baseline' %}{% set base_res = r %}{% endif %}
+  {% endfor %}
+{% endif %}
+
+{% if latest_plan and latest_plan.routing_source == 'fallback_haversine' %}
+<div class="alert alert-warning d-flex align-items-start gap-2 mb-3">
+  <i class="bi bi-exclamation-triangle-fill fs-5 mt-1"></i>
+  <div>
+    <strong>Approximate Routing Notice:</strong> {{ latest_plan.routing_warning }}
+  </div>
+</div>
+{% endif %}
+
+<!-- KPI Cards Row -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-xl-3">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Total / Active Vehicles</div>
+          <div class="kpi-value">{{ total_vehicles }} <span class="fs-6 fw-normal text-muted">/ {{ active_vehicles }} active</span></div>
+          <div class="kpi-sub">Ready for dispatch</div>
+        </div>
+        <span class="kpi-icon kpi-icon-navy"><i class="bi bi-truck"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-md-4 col-xl-3">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Collection Points</div>
+          <div class="kpi-value">{{ total_points }}</div>
+          <div class="kpi-sub">Configured municipal stops</div>
+        </div>
+        <span class="kpi-icon kpi-icon-blue"><i class="bi bi-geo-alt-fill"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-md-4 col-xl-3">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Planned Distance</div>
+          <div class="kpi-value" id="kpiDistance">--</div>
+          <div class="kpi-sub" id="kpiDistanceSub">Latest optimized route plan</div>
+        </div>
+        <span class="kpi-icon kpi-icon-navy"><i class="bi bi-signpost-split"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-md-4 col-xl-3">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Est. Fuel / Energy</div>
+          <div class="kpi-value fs-5" id="kpiFuel">--</div>
+          <div class="kpi-sub" id="kpiFuelSub">Across deployed fuel types</div>
+        </div>
+        <span class="kpi-icon kpi-icon-amber"><i class="bi bi-fuel-pump"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-md-4 col-xl-4">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Est. Operating Cost</div>
+          <div class="kpi-value" id="kpiOpCost">--</div>
+          <div class="kpi-sub" id="kpiOpCostSub">Fuel + crew overhead estimate</div>
+        </div>
+        <span class="kpi-icon kpi-icon-navy"><i class="bi bi-currency-rupee"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-6 col-md-4 col-xl-4">
+    <div class="kpi-card">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label">Est. Carbon Emissions</div>
+          <div class="kpi-value" id="kpiEmissions">--</div>
+          <div class="kpi-sub" id="kpiEmissionsSub">Estimated CO₂e (tailpipe + grid)</div>
+        </div>
+        <span class="kpi-icon kpi-icon-green"><i class="bi bi-cloud-check"></i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-md-4 col-xl-4">
+    <div class="kpi-card border-success-subtle" style="background-color: #f0fdf4;">
+      <div class="d-flex justify-content-between align-items-start">
+        <div>
+          <div class="kpi-label text-success">Latest Optimization Savings</div>
+          <div class="kpi-value text-success" id="kpiSavings">--</div>
+          <div class="kpi-sub" id="kpiSavingsSub">Optimized vs feasible baseline</div>
+        </div>
+        <span class="kpi-icon kpi-icon-green"><i class="bi bi-graph-down-arrow"></i></span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Grid -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-bar-chart me-1 text-success"></i> Baseline vs Optimized Route Comparison</span>
+        {% if latest_plan %}
+          <span class="badge bg-light text-dark border">{{ latest_plan.plan_code }}</span>
+        {% endif %}
+      </div>
+      <div class="eco-card-body">
+        <canvas id="chartComparison" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-leaf me-1 text-success"></i> Fuel Cost & Emission Savings</span>
+      </div>
+      <div class="eco-card-body">
+        <canvas id="chartSavings" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-fuel-pump me-1 text-warning"></i> Fuel / Energy by Vehicle</span>
+      </div>
+      <div class="eco-card-body">
+        <canvas id="chartFuelVehicle" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-cloud-haze2 me-1 text-success"></i> Est. Emissions by Vehicle (kg CO₂e)</span>
+      </div>
+      <div class="eco-card-body">
+        <canvas id="chartEmissionsVehicle" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-signpost-2 me-1 text-primary"></i> Distance Travelled by Vehicle (km)</span>
+      </div>
+      <div class="eco-card-body">
+        <canvas id="chartDistanceVehicle" height="220"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tables Row: Latest Optimization Results + Fleet Status + Recent Plans -->
+<div class="row g-3">
+  <div class="col-xl-7">
+    <div class="eco-card mb-3">
+      <div class="eco-card-header">
+        <span><i class="bi bi-check2-circle me-1 text-success"></i> Latest Optimization Results</span>
+        {% if latest_plan %}
+        <div class="d-flex gap-2">
+          <a href="{{ url_for('pages.route_map', plan_id=latest_plan.id) }}" class="btn btn-sm btn-outline-primary">View Map</a>
+          <a href="{{ url_for('pages.comparison', plan_id=latest_plan.id) }}" class="btn btn-sm btn-outline-success">Compare</a>
+        </div>
+        {% endif %}
+      </div>
+      <div class="eco-card-body p-0">
+        {% if latest_plan %}
+        <div class="table-responsive">
+          <table class="table table-hover mb-0 small">
+            <thead>
+              <tr>
+                <th>Vehicle</th>
+                <th>Fuel</th>
+                <th>Stops</th>
+                <th>Load / Cap</th>
+                <th>Distance</th>
+                <th>Fuel Used</th>
+                <th>Est. CO₂e</th>
+              </tr>
+            </thead>
+            <tbody id="latestRoutesBody">
+              <tr><td colspan="7" class="text-center text-muted py-3">Loading optimization data...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="p-4 text-center text-muted">
+          No route plans found yet. Click <strong>Create New Route Plan</strong> to run your first optimization.
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="eco-card">
+      <div class="eco-card-header">
+        <span><i class="bi bi-clock-history me-1"></i> Recent Route Plans</span>
+      </div>
+      <div class="eco-card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0 small">
+            <thead>
+              <tr>
+                <th>Plan</th>
+                <th>Date</th>
+                <th>Priority</th>
+                <th>Routing</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for p in recent_plans %}
+              <tr>
+                <td>
+                  <div class="fw-semibold">{{ p.name }}</div>
+                  <div class="text-muted" style="font-size:0.75rem;">{{ p.plan_code }}</div>
+                </td>
+                <td>{{ p.planning_date.isoformat() }}</td>
+                <td><span class="badge bg-light text-dark border">{{ p.priority_mode.replace('_', ' ').title() }}</span></td>
+                <td>
+                  {% if p.routing_source == 'osrm' %}
+                    <span class="badge text-bg-success">OSRM Road</span>
+                  {% else %}
+                    <span class="badge text-bg-warning">Approx Fallback</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <a href="{{ url_for('pages.route_map', plan_id=p.id) }}" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-2">Map</a>
+                  <a href="{{ url_for('pages.reports', plan_id=p.id) }}" class="btn btn-xs btn-sm btn-outline-secondary py-0 px-2">Report</a>
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-center text-muted py-3">No saved plans.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-xl-5">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-truck-front me-1"></i> Fleet Status</span>
+        <a href="{{ url_for('pages.fleet') }}" class="btn btn-sm btn-outline-secondary">Manage Fleet</a>
+      </div>
+      <div class="eco-card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0 small">
+            <thead>
+              <tr>
+                <th>Vehicle</th>
+                <th>Fuel</th>
+                <th>Capacity</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for v in vehicles %}
+              <tr>
+                <td>
+                  <div class="fw-semibold">{{ v.name }}</div>
+                  <div class="text-muted" style="font-size:0.75rem;">{{ v.registration_number }}</div>
+                </td>
+                <td><span class="badge badge-fuel-{{ v.fuel_type }}">{{ v.fuel_type }}</span></td>
+                <td>{{ v.capacity_kg | int }} kg</td>
+                <td>
+                  {% if v.is_active %}
+                    <span class="badge bg-success-subtle text-success border border-success-subtle">Active</span>
+                  {% else %}
+                    <span class="badge bg-secondary-subtle text-secondary border">Inactive</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', async () => {
+  try {
+    const data = await apiJson('/api/dashboard');
+    const cur = data.currency_symbol || '₹';
+    const plan = data.latest_plan;
+    const comp = data.comparison || {};
+
+    if (!plan || !plan.results || !plan.results.optimized) {
+      document.getElementById('kpiDistance').textContent = '0 km';
+      document.getElementById('kpiFuel').textContent = 'No plan yet';
+      document.getElementById('kpiOpCost').textContent = `${cur}0`;
+      document.getElementById('kpiEmissions').textContent = '0 kg';
+      document.getElementById('kpiSavings').textContent = '0%';
+      return;
+    }
+
+    const opt = plan.results.optimized;
+    const base = plan.results.baseline;
+
+    document.getElementById('kpiDistance').textContent = `${opt.total_distance_km} km`;
+    document.getElementById('kpiDistanceSub').textContent = `${opt.assigned_points_count} stops across ${opt.vehicles_used_count} vehicle(s)`;
+
+    const fbEntries = Object.entries(opt.fuel_breakdown || {}).map(([ft, info]) => `${info.units} ${info.unit_label} ${ft}`);
+    document.getElementById('kpiFuel').textContent = fbEntries.length ? fbEntries.join(' · ') : '0';
+    document.getElementById('kpiFuelSub').textContent = `Fuel/Energy Cost: ${cur}${opt.total_fuel_cost}`;
+
+    document.getElementById('kpiOpCost').textContent = `${cur}${opt.total_operating_cost}`;
+    document.getElementById('kpiOpCostSub').textContent = `Includes ${cur}${opt.total_fuel_cost} fuel + crew overhead`;
+
+    document.getElementById('kpiEmissions').textContent = `${opt.total_emissions_kg} kg CO₂e`;
+    document.getElementById('kpiEmissionsSub').textContent = `Tailpipe: ${opt.tailpipe_emissions_kg} kg | Grid EV: ${opt.electricity_emissions_kg} kg`;
+
+    if (comp.emissions && comp.distance) {
+      document.getElementById('kpiSavings').textContent = `${comp.emissions.savings_pct}% CO₂e | ${comp.distance.savings_pct}% Dist`;
+      document.getElementById('kpiSavingsSub').textContent = `Saved ${comp.emissions.savings} kg CO₂e & ${cur}${comp.operating_cost.savings} vs baseline`;
+    }
+
+    const optRoutes = (plan.routes && plan.routes.optimized) || [];
+    const tbody = document.getElementById('latestRoutesBody');
+    if (tbody) {
+      tbody.innerHTML = optRoutes.map(r => {
+        const stopCount = Math.max(0, (r.stops || []).length - 2);
+        return `
+          <tr>
+            <td>
+              <span class="d-inline-block rounded-circle me-1" style="width:10px;height:10px;background:${escapeHtml(r.route_color)};"></span>
+              <span class="fw-semibold">${escapeHtml(r.vehicle_name)}</span>
+            </td>
+            <td><span class="badge badge-fuel-${escapeHtml(r.fuel_type)}">${escapeHtml(r.fuel_type)}</span></td>
+            <td>${stopCount}</td>
+            <td>${r.total_waste_kg} / ${r.capacity_kg} kg (${r.utilization_pct}%)</td>
+            <td>${r.total_distance_km} km</td>
+            <td>${r.fuel_consumed} ${escapeHtml(r.fuel_unit)}</td>
+            <td>${r.emissions_kg} kg</td>
+          </tr>
+        `;
+      }).join('') || '<tr><td colspan="7" class="text-center text-muted py-3">No routes assigned.</td></tr>';
+    }
+
+    // 1. Baseline vs Optimized Chart
+    if (base) {
+      new Chart(document.getElementById('chartComparison'), {
+        type: 'bar',
+        data: {
+          labels: ['Distance (km)', 'Operating Cost (' + cur + ' / 10)', 'Emissions (kg CO₂e)'],
+          datasets: [
+            {
+              label: 'Baseline',
+              data: [base.total_distance_km, +(base.total_operating_cost / 10).toFixed(2), base.total_emissions_kg],
+              backgroundColor: '#64748b',
+              borderRadius: 6,
+            },
+            {
+              label: 'Optimized (OR-Tools)',
+              data: [opt.total_distance_km, +(opt.total_operating_cost / 10).toFixed(2), opt.total_emissions_kg],
+              backgroundColor: '#10b981',
+              borderRadius: 6,
+            }
+          ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+      });
+
+      // 2. Fuel & Emission Savings Chart
+      new Chart(document.getElementById('chartSavings'), {
+        type: 'bar',
+        data: {
+          labels: ['Fuel Cost (' + cur + ')', 'Total Op Cost (' + cur + ')', 'Emissions (kg CO₂e)'],
+          datasets: [
+            {
+              label: 'Baseline',
+              data: [base.total_fuel_cost, base.total_operating_cost, base.total_emissions_kg],
+              backgroundColor: '#0f2537',
+              borderRadius: 6,
+            },
+            {
+              label: 'Optimized',
+              data: [opt.total_fuel_cost, opt.total_operating_cost, opt.total_emissions_kg],
+              backgroundColor: '#1b5e3a',
+              borderRadius: 6,
+            }
+          ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+      });
+    }
+
+    // Vehicle-level charts
+    const vLabels = optRoutes.map(r => r.vehicle_name.replace(' (Demo)', ''));
+    const vFuel = optRoutes.map(r => r.fuel_consumed);
+    const vFuelUnits = optRoutes.map(r => r.fuel_unit);
+    const vEmissions = optRoutes.map(r => r.emissions_kg);
+    const vDistances = optRoutes.map(r => r.total_distance_km);
+    const vColors = optRoutes.map(r => r.route_color || '#10b981');
+
+    new Chart(document.getElementById('chartFuelVehicle'), {
+      type: 'bar',
+      data: {
+        labels: vLabels,
+        datasets: [{
+          label: 'Fuel / Energy Used',
+          data: vFuel,
+          backgroundColor: '#f59e0b',
+          borderRadius: 6,
+        }]
+      },
+      options: {
+        responsive: true,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => `${ctx.parsed.y} ${vFuelUnits[ctx.dataIndex] || ''}`
+            }
+          }
+        }
+      }
+    });
+
+    new Chart(document.getElementById('chartEmissionsVehicle'), {
+      type: 'bar',
+      data: {
+        labels: vLabels,
+        datasets: [{
+          label: 'kg CO₂e',
+          data: vEmissions,
+          backgroundColor: '#1b5e3a',
+          borderRadius: 6,
+        }]
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } }
+    });
+
+    new Chart(document.getElementById('chartDistanceVehicle'), {
+      type: 'bar',
+      data: {
+        labels: vLabels,
+        datasets: [{
+          label: 'Distance (km)',
+          data: vDistances,
+          backgroundColor: vColors,
+          borderRadius: 6,
+        }]
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } }
+    });
+
+  } catch (err) {
+    showToast('Error loading dashboard metrics: ' + err.message, 'danger');
+  }
+});
+</script>
+{% endblock %}

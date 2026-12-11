@@ -1,0 +1,393 @@
+{% extends "base.html" %}
+{% block title %}Collection Points{% endblock %}
+{% block page_heading %}Collection Point Management{% endblock %}
+{% block page_subheading %}Manage waste collection locations, quantities, priorities, time windows, and CSV imports{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div class="d-flex flex-wrap gap-2">
+    <input type="text" id="cpSearch" class="form-control form-control-sm" style="width: 240px;" placeholder="Search name, code, address..." oninput="filterPoints()">
+    <select id="cpPrioFilter" class="form-select form-select-sm" style="width: 150px;" onchange="filterPoints()">
+      <option value="">All Priorities</option>
+      <option value="Critical">Critical</option>
+      <option value="High">High</option>
+      <option value="Medium">Medium</option>
+      <option value="Low">Low</option>
+    </select>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <button class="btn btn-outline-secondary btn-sm" onclick="openImportModal()">
+      <i class="bi bi-upload me-1"></i> Import CSV
+    </button>
+    <a href="/api/collection-points/export-csv" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-download me-1"></i> Export CSV
+    </a>
+    <button class="btn btn-eco-primary btn-sm" onclick="openCpModal()">
+      <i class="bi bi-plus-lg me-1"></i> Add Collection Point
+    </button>
+  </div>
+</div>
+
+<div class="row g-3">
+  <!-- Interactive Map -->
+  <div class="col-lg-5">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span><i class="bi bi-geo-alt me-1 text-success"></i> Collection Points Map</span>
+        <span class="small text-muted fw-normal">Click map to add point at location</span>
+      </div>
+      <div class="eco-card-body">
+        <div id="cpMap" class="eco-map-box"></div>
+        <div class="small text-muted mt-2">
+          <i class="bi bi-info-circle me-1"></i> Tip: Click anywhere on the map to pre-fill coordinates for a new collection point, or click a marker to inspect it.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Points Table -->
+  <div class="col-lg-7">
+    <div class="eco-card h-100">
+      <div class="eco-card-header">
+        <span>Configured Collection Points (<span id="cpCount">{{ points | length }}</span>)</span>
+      </div>
+      <div class="eco-card-body p-0">
+        <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
+          <table class="table table-hover mb-0 small" id="cpTable">
+            <thead>
+              <tr>
+                <th>Location</th>
+                <th>Waste</th>
+                <th>Service</th>
+                <th>Priority</th>
+                <th>Time Window</th>
+                <th class="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="cpTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Edit Collection Point Modal -->
+<div class="modal fade" id="cpModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form onsubmit="saveCp(event)">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold" id="cpModalTitle">Add Collection Point</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="cpId">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Point Code</label>
+              <input type="text" id="cpCode" class="form-control" placeholder="Auto (e.g. CP-013)">
+            </div>
+            <div class="col-md-8">
+              <label class="form-label small fw-semibold">Location Name *</label>
+              <input type="text" id="cpName" class="form-control" required>
+            </div>
+            <div class="col-12">
+              <label class="form-label small fw-semibold">Address & Geocoding Search</label>
+              <div class="input-group">
+                <input type="text" id="cpAddress" class="form-control" placeholder="Enter street / locality and click Geocode">
+                <button class="btn btn-outline-secondary" type="button" onclick="geocodeCpAddress()">
+                  <i class="bi bi-search me-1"></i> Geocode
+                </button>
+              </div>
+              <div id="cpGeoResults" class="list-group mt-1 small"></div>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Latitude *</label>
+              <input type="number" id="cpLat" class="form-control" step="any" min="-90" max="90" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Longitude *</label>
+              <input type="number" id="cpLng" class="form-control" step="any" min="-180" max="180" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Est. Waste (kg) *</label>
+              <input type="number" id="cpWaste" class="form-control" min="1" step="1" value="500" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Service Duration (min)</label>
+              <input type="number" id="cpService" class="form-control" min="0" max="240" value="10" required>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Priority</label>
+              <select id="cpPriority" class="form-select">
+                <option value="Low">Low</option>
+                <option value="Medium" selected>Medium</option>
+                <option value="High">High</option>
+                <option value="Critical">Critical</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Window Start (opt.)</label>
+              <input type="time" id="cpTwStart" class="form-control">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small fw-semibold">Window End (opt.)</label>
+              <input type="time" id="cpTwEnd" class="form-control">
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-eco-primary">Save Collection Point</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- CSV Import Modal -->
+<div class="modal fade" id="importModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <form onsubmit="uploadCsv(event)">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold">Import Collection Points (CSV)</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <p class="small text-muted">
+            Required columns: <code>name, latitude, longitude, waste_kg</code>.<br>
+            Optional columns: <code>point_code, address, service_duration_min, priority, time_window_start, time_window_end</code>.
+          </p>
+          <input type="file" id="csvFileInput" class="form-control" accept=".csv" required>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-eco-primary">Import CSV</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ALL_POINTS = {{ points | map(attribute='id') | list | tojson }};
+let pointsData = [
+  {% for p in points %}{{ p.to_dict() | tojson }},{% endfor %}
+];
+const DEPOT = {{ depot.to_dict() | tojson if depot else 'null' }};
+let cpMap, markersLayer, cpModal, importModal;
+
+document.addEventListener('DOMContentLoaded', () => {
+  cpModal = new bootstrap.Modal(document.getElementById('cpModal'));
+  importModal = new bootstrap.Modal(document.getElementById('importModal'));
+
+  const centerLat = DEPOT ? DEPOT.latitude : {{ map_center_lat }};
+  const centerLng = DEPOT ? DEPOT.longitude : {{ map_center_lng }};
+  cpMap = L.map('cpMap').setView([centerLat, centerLng], {{ map_default_zoom }});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+  }).addTo(cpMap);
+
+  markersLayer = L.layerGroup().addTo(cpMap);
+  if (DEPOT) {
+    L.marker([DEPOT.latitude, DEPOT.longitude], {
+      icon: L.divIcon({
+        className: 'depot-pin',
+        html: '<div style="background:#0f2537;color:#fff;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #10b981;">DEPOT</div>'
+      })
+    }).addTo(cpMap).bindPopup(`<strong>${escapeHtml(DEPOT.name)}</strong><br>${escapeHtml(DEPOT.address)}`);
+  }
+
+  cpMap.on('click', async (e) => {
+    const lat = e.latlng.lat.toFixed(6);
+    const lng = e.latlng.lng.toFixed(6);
+    openCpModal({ latitude: lat, longitude: lng });
+    try {
+      const rev = await apiJson(`/api/reverse-geocode?lat=${lat}&lng=${lng}`);
+      if (rev.address) {
+        document.getElementById('cpAddress').value = rev.address;
+      }
+    } catch (_) {}
+  });
+
+  filterPoints();
+});
+
+function prioBadge(p) {
+  const map = { Critical: 'danger', High: 'warning', Medium: 'primary', Low: 'secondary' };
+  return `<span class="badge text-bg-${map[p] || 'secondary'}">${escapeHtml(p)}</span>`;
+}
+
+function filterPoints() {
+  const q = document.getElementById('cpSearch').value.trim().toLowerCase();
+  const prio = document.getElementById('cpPrioFilter').value;
+  const filtered = pointsData.filter(p => {
+    const matchQ = !q || p.name.toLowerCase().includes(q) || p.address.toLowerCase().includes(q) || p.point_code.toLowerCase().includes(q);
+    const matchP = !prio || p.priority === prio;
+    return matchQ && matchP;
+  });
+
+  document.getElementById('cpCount').textContent = filtered.length;
+  const tbody = document.getElementById('cpTableBody');
+  tbody.innerHTML = filtered.map(p => `
+    <tr>
+      <td>
+        <div class="fw-semibold">${escapeHtml(p.name)}</div>
+        <div class="text-muted" style="font-size:0.74rem;">${escapeHtml(p.point_code)} · ${escapeHtml(p.address)}</div>
+        <div class="text-muted" style="font-size:0.72rem;">${p.latitude}, ${p.longitude}</div>
+      </td>
+      <td>${p.waste_kg} kg</td>
+      <td>${p.service_duration_min} min</td>
+      <td>${prioBadge(p.priority)}</td>
+      <td>${p.time_window_start && p.time_window_end ? `${p.time_window_start}–${p.time_window_end}` : '<span class="text-muted">Any</span>'}</td>
+      <td class="text-end text-nowrap">
+        <button class="btn btn-sm btn-outline-secondary py-0 px-2" onclick="focusPoint(${p.latitude}, ${p.longitude})" title="Locate on map">
+          <i class="bi bi-crosshair"></i>
+        </button>
+        <button class="btn btn-sm btn-outline-primary py-0 px-2" onclick='openCpModal(${JSON.stringify(p)})'>
+          <i class="bi bi-pencil"></i>
+        </button>
+        <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteCp(${p.id}, '${escapeHtml(p.name)}')">
+          <i class="bi bi-trash"></i>
+        </button>
+      </td>
+    </tr>
+  `).join('') || '<tr><td colspan="6" class="text-center text-muted py-4">No matching collection points.</td></tr>';
+
+  markersLayer.clearLayers();
+  filtered.forEach(p => {
+    L.circleMarker([p.latitude, p.longitude], {
+      radius: 7,
+      fillColor: '#10b981',
+      color: '#0f2537',
+      weight: 2,
+      fillOpacity: 0.9
+    }).addTo(markersLayer).bindPopup(`
+      <strong>${escapeHtml(p.name)}</strong><br>
+      Waste: ${p.waste_kg} kg | Priority: ${escapeHtml(p.priority)}<br>
+      <span class="small text-muted">${escapeHtml(p.address)}</span>
+    `);
+  });
+}
+
+function focusPoint(lat, lng) {
+  cpMap.setView([lat, lng], 15);
+}
+
+function openCpModal(p = null) {
+  const isEdit = p && p.id;
+  document.getElementById('cpModalTitle').textContent = isEdit ? 'Edit Collection Point' : 'Add Collection Point';
+  document.getElementById('cpId').value = isEdit ? p.id : '';
+  document.getElementById('cpCode').value = isEdit ? p.point_code : '';
+  document.getElementById('cpName').value = isEdit ? p.name : '';
+  document.getElementById('cpAddress').value = isEdit ? p.address : '';
+  document.getElementById('cpLat').value = p && p.latitude ? p.latitude : {{ map_center_lat }};
+  document.getElementById('cpLng').value = p && p.longitude ? p.longitude : {{ map_center_lng }};
+  document.getElementById('cpWaste').value = isEdit ? p.waste_kg : 500;
+  document.getElementById('cpService').value = isEdit ? p.service_duration_min : 10;
+  document.getElementById('cpPriority').value = isEdit ? p.priority : 'Medium';
+  document.getElementById('cpTwStart').value = isEdit ? (p.time_window_start || '') : '';
+  document.getElementById('cpTwEnd').value = isEdit ? (p.time_window_end || '') : '';
+  document.getElementById('cpGeoResults').innerHTML = '';
+  cpModal.show();
+}
+
+async function geocodeCpAddress() {
+  const q = document.getElementById('cpAddress').value.trim();
+  const box = document.getElementById('cpGeoResults');
+  box.innerHTML = '<div class="list-group-item text-muted">Searching address...</div>';
+  try {
+    const res = await apiJson(`/api/geocode?q=${encodeURIComponent(q)}`);
+    if (!res.results || res.results.length === 0) {
+      box.innerHTML = '<div class="list-group-item text-muted">No results found. Try a broader query or click the map.</div>';
+      return;
+    }
+    box.innerHTML = res.results.map(item => `
+      <button type="button" class="list-group-item list-group-item-action"
+        onclick='selectGeoResult(${item.latitude}, ${item.longitude}, ${JSON.stringify(item.display_name)})'>
+        ${escapeHtml(item.display_name)}
+      </button>
+    `).join('');
+  } catch (err) {
+    box.innerHTML = `<div class="list-group-item text-danger">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function selectGeoResult(lat, lng, addr) {
+  document.getElementById('cpLat').value = lat.toFixed(6);
+  document.getElementById('cpLng').value = lng.toFixed(6);
+  document.getElementById('cpAddress').value = addr;
+  document.getElementById('cpGeoResults').innerHTML = '';
+}
+
+async function saveCp(e) {
+  e.preventDefault();
+  const id = document.getElementById('cpId').value;
+  const payload = {
+    point_code: document.getElementById('cpCode').value.trim(),
+    name: document.getElementById('cpName').value.trim(),
+    address: document.getElementById('cpAddress').value.trim(),
+    latitude: parseFloat(document.getElementById('cpLat').value),
+    longitude: parseFloat(document.getElementById('cpLng').value),
+    waste_kg: parseFloat(document.getElementById('cpWaste').value),
+    service_duration_min: parseInt(document.getElementById('cpService').value, 10),
+    priority: document.getElementById('cpPriority').value,
+    time_window_start: document.getElementById('cpTwStart').value || null,
+    time_window_end: document.getElementById('cpTwEnd').value || null,
+  };
+  try {
+    if (id) {
+      await apiJson(`/api/collection-points/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+      showToast('Collection point updated.', 'success');
+    } else {
+      await apiJson('/api/collection-points', { method: 'POST', body: JSON.stringify(payload) });
+      showToast('Collection point added.', 'success');
+    }
+    cpModal.hide();
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+async function deleteCp(id, name) {
+  if (!confirm(`Delete collection point "${name}"?`)) return;
+  try {
+    await apiJson(`/api/collection-points/${id}`, { method: 'DELETE' });
+    showToast('Collection point deleted.', 'success');
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+function openImportModal() {
+  importModal.show();
+}
+
+async function uploadCsv(e) {
+  e.preventDefault();
+  const fileInput = document.getElementById('csvFileInput');
+  if (!fileInput.files.length) return;
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+  showLoader('Importing collection points...');
+  try {
+    const res = await fetch('/api/collection-points/import-csv', { method: 'POST', body: formData });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'CSV import failed');
+    showToast(`Imported ${data.imported} collection point(s).` + (data.errors?.length ? ` (${data.errors.length} skipped)` : ''), 'success');
+    importModal.hide();
+    setTimeout(() => window.location.reload(), 500);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  } finally {
+    hideLoader();
+  }
+}
+</script>
+{% endblock %}

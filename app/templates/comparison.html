@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}Baseline vs Optimized{% endblock %}
+{% block page_heading %}Baseline vs Optimized Route Comparison{% endblock %}
+{% block page_subheading %}Side-by-side evaluation using identical depot, collection points, fleet, capacity, and emission assumptions{% endblock %}
+
+{% block content %}
+<div class="eco-card mb-3">
+  <div class="eco-card-body py-2">
+    <form method="GET" action="{{ url_for('pages.comparison') }}" class="row g-2 align-items-center">
+      <div class="col-md-5">
+        <label class="form-label small fw-semibold mb-1">Select Route Plan to Compare</label>
+        <select name="plan_id" class="form-select form-select-sm" onchange="this.form.submit()">
+          {% for p in plans %}
+          <option value="{{ p.id }}" {% if selected_plan and p.id == selected_plan.id %}selected{% endif %}>
+            {{ p.plan_code }} — {{ p.name }} ({{ p.planning_date.isoformat() }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      {% if selected_plan %}
+      <div class="col-md-7 text-md-end pt-md-3">
+        <a href="{{ url_for('pages.route_map', plan_id=selected_plan.id) }}" class="btn btn-sm btn-outline-primary">
+          <i class="bi bi-map me-1"></i> View Both on Map
+        </a>
+        <a href="{{ url_for('pages.reports', plan_id=selected_plan.id) }}" class="btn btn-sm btn-outline-success">
+          <i class="bi bi-file-earmark-pdf me-1"></i> Open Printable Report
+        </a>
+      </div>
+      {% endif %}
+    </form>
+  </div>
+</div>
+
+{% if selected_plan and comparison %}
+  {% set base_res = selected_plan.results | selectattr("plan_type", "equalto", "baseline") | first %}
+  {% set opt_res = selected_plan.results | selectattr("plan_type", "equalto", "optimized") | first %}
+
+  {% if selected_plan.routing_source == 'fallback_haversine' %}
+  <div class="alert alert-warning small mb-3">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i> {{ selected_plan.routing_warning }}
+  </div>
+  {% endif %}
+
+  <!-- Comparison Table -->
+  <div class="eco-card mb-4">
+    <div class="eco-card-header">
+      <span><i class="bi bi-table me-1 text-success"></i> Quantitative Comparison Matrix</span>
+      <span class="small text-muted fw-normal">Priority: {{ selected_plan.priority_mode.replace('_', ' ').title() }}</span>
+    </div>
+    <div class="eco-card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-hover mb-0">
+          <thead>
+            <tr>
+              <th>Parameter</th>
+              <th>Feasible Baseline (Nearest-Neighbor)</th>
+              <th>Optimized (OR-Tools VRP)</th>
+              <th>Absolute Difference</th>
+              <th>Change (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for key in ['distance', 'travel_time', 'total_duration', 'fuel_cost', 'operating_cost', 'emissions', 'vehicles_used'] %}
+              {% set item = comparison.get(key) %}
+              {% if item %}
+              <tr>
+                <td class="fw-semibold">{{ item.label }}</td>
+                <td>
+                  {% if item.unit == 'currency' %}{{ currency_symbol }}{{ item.baseline }}{% else %}{{ item.baseline }} {{ item.unit }}{% endif %}
+                </td>
+                <td class="fw-bold">
+                  {% if item.unit == 'currency' %}{{ currency_symbol }}{{ item.optimized }}{% else %}{{ item.optimized }} {{ item.unit }}{% endif %}
+                </td>
+                <td>
+                  {% if item.abs_change <= 0 %}
+                    <span class="text-success fw-semibold">
+                      {% if item.unit == 'currency' %}{{ item.abs_change }} {{ currency_symbol }}{% else %}{{ item.abs_change }} {{ item.unit }}{% endif %}
+                    </span>
+                  {% else %}
+                    <span class="text-danger fw-semibold">
+                      +{% if item.unit == 'currency' %}{{ item.abs_change }} {{ currency_symbol }}{% else %}{{ item.abs_change }} {{ item.unit }}{% endif %}
+                    </span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if item.pct_change < 0 %}
+                    <span class="badge text-bg-success">{{ item.pct_change }}% (Saved {{ item.savings_pct }}%)</span>
+                  {% elif item.pct_change == 0 %}
+                    <span class="badge bg-light text-dark border">0.0% (No change)</span>
+                  {% else %}
+                    <span class="badge text-bg-warning">+{{ item.pct_change }}% (Trade-off)</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fuel Breakdown Comparison -->
+  <div class="row g-3 mb-4">
+    <div class="col-lg-6">
+      <div class="eco-card h-100">
+        <div class="eco-card-header"><span><i class="bi bi-bar-chart me-1"></i> Distance & Carbon Comparison</span></div>
+        <div class="eco-card-body">
+          <canvas id="cmpChart1" height="220"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="eco-card h-100">
+        <div class="eco-card-header"><span><i class="bi bi-cash-coin me-1"></i> Fuel & Operating Cost Comparison</span></div>
+        <div class="eco-card-body">
+          <canvas id="cmpChart2" height="220"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-md-6">
+      <div class="eco-card">
+        <div class="eco-card-header"><span>Baseline Fuel Breakdown</span></div>
+        <div class="eco-card-body small">
+          <p class="text-muted mb-2">{{ base_res.status_message }}</p>
+          <ul class="mb-0">
+            {% for ft, info in base_res.to_dict()['fuel_breakdown'].items() %}
+              <li><strong>{{ ft }}:</strong> {{ info.units }} {{ info.unit_label }} ({{ currency_symbol }}{{ info.cost }})</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="eco-card">
+        <div class="eco-card-header"><span>Optimized Fuel Breakdown</span></div>
+        <div class="eco-card-body small">
+          <p class="text-muted mb-2">{{ opt_res.status_message }}</p>
+          <ul class="mb-0">
+            {% for ft, info in opt_res.to_dict()['fuel_breakdown'].items() %}
+              <li><strong>{{ ft }}:</strong> {{ info.units }} {{ info.unit_label }} ({{ currency_symbol }}{{ info.cost }})</li>
+            {% endfor %}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+{% else %}
+  <div class="eco-card"><div class="eco-card-body text-center text-muted py-5">No route plans available to compare.</div></div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if selected_plan and comparison %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const cur = {{ currency_symbol | tojson }};
+  const base = {{ (selected_plan.results | selectattr("plan_type", "equalto", "baseline") | first).to_dict() | tojson }};
+  const opt = {{ (selected_plan.results | selectattr("plan_type", "equalto", "optimized") | first).to_dict() | tojson }};
+
+  new Chart(document.getElementById('cmpChart1'), {
+    type: 'bar',
+    data: {
+      labels: ['Total Distance (km)', 'Est. Carbon Emissions (kg CO₂e)', 'Travel Time (min)'],
+      datasets: [
+        { label: 'Baseline', data: [base.total_distance_km, base.total_emissions_kg, base.total_travel_time_min], backgroundColor: '#64748b', borderRadius: 6 },
+        { label: 'Optimized', data: [opt.total_distance_km, opt.total_emissions_kg, opt.total_travel_time_min], backgroundColor: '#10b981', borderRadius: 6 }
+      ]
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+  });
+
+  new Chart(document.getElementById('cmpChart2'), {
+    type: 'bar',
+    data: {
+      labels: [`Fuel / Energy Cost (${cur})`, `Total Operating Cost (${cur})`],
+      datasets: [
+        { label: 'Baseline', data: [base.total_fuel_cost, base.total_operating_cost], backgroundColor: '#0f2537', borderRadius: 6 },
+        { label: 'Optimized', data: [opt.total_fuel_cost, opt.total_operating_cost], backgroundColor: '#1b5e3a', borderRadius: 6 }
+      ]
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+  });
+});
+</script>
+{% endif %}
+{% endblock %}

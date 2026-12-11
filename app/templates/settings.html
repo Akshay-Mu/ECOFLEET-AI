@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block page_heading %}System Settings & Configuration{% endblock %}
+{% block page_subheading %}Configure fuel prices, load-sensitivity assumptions, emission factors, routing endpoints, and credentials{% endblock %}
+
+{% block content %}
+<div class="row g-3">
+  <div class="col-lg-7">
+    <div class="eco-card mb-3">
+      <div class="eco-card-header">
+        <span><i class="bi bi-sliders me-1 text-success"></i> Fuel, Optimization & Service Endpoints</span>
+        <button type="button" class="btn btn-sm btn-eco-primary" onclick="saveSettings()">Save Settings</button>
+      </div>
+      <div class="eco-card-body">
+        <form id="settingsForm">
+          {% for cat, cat_title in [('pricing', 'Fuel Prices & Crew Cost'), ('fuel', 'Fuel & Speed Assumptions'), ('optimization', 'OR-Tools Optimization'), ('services', 'External Routing & Geocoding Services'), ('map', 'Default Map Center')] %}
+          <h6 class="fw-bold text-uppercase text-muted mt-2 mb-2" style="font-size: 0.74rem;">{{ cat_title }}</h6>
+          <div class="row g-2 mb-3">
+            {% for s in all_settings if s.category == cat %}
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold mb-1" for="set_{{ s.key }}">{{ s.label }}</label>
+              {% if s.key == 'default_priority_mode' %}
+              <select id="set_{{ s.key }}" data-key="{{ s.key }}" class="form-select form-select-sm setting-input">
+                <option value="balanced" {% if s.value == 'balanced' %}selected{% endif %}>Balanced</option>
+                <option value="min_distance" {% if s.value == 'min_distance' %}selected{% endif %}>Minimum Distance</option>
+                <option value="min_cost" {% if s.value == 'min_cost' %}selected{% endif %}>Minimum Cost</option>
+                <option value="min_fuel" {% if s.value == 'min_fuel' %}selected{% endif %}>Minimum Fuel</option>
+                <option value="min_emissions" {% if s.value == 'min_emissions' %}selected{% endif %}>Minimum Emissions</option>
+                <option value="min_time" {% if s.value == 'min_time' %}selected{% endif %}>Reduced Travel Time</option>
+              </select>
+              {% else %}
+              <input
+                type="{{ 'number' if s.value_type in ('float', 'int') else 'text' }}"
+                step="any"
+                id="set_{{ s.key }}"
+                data-key="{{ s.key }}"
+                class="form-control form-control-sm setting-input"
+                value="{{ s.value }}">
+              {% endif %}
+              {% if s.description %}
+              <div class="text-muted" style="font-size: 0.72rem;">{{ s.description }}</div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% endfor %}
+
+          <div class="form-check small mt-2">
+            <input class="form-check-input" type="checkbox" id="syncVehiclePrices">
+            <label class="form-check-label text-muted" for="syncVehiclePrices">
+              Also update existing vehicles' fuel/electricity unit prices to match the defaults above.
+            </label>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Emission Factors Quick Edit -->
+    <div class="eco-card">
+      <div class="eco-card-header">
+        <span><i class="bi bi-cloud-check me-1 text-success"></i> Emission Factors</span>
+        <button class="btn btn-sm btn-eco-primary" onclick="saveFactors()">Save Factors</button>
+      </div>
+      <div class="eco-card-body">
+        <div class="table-responsive">
+          <table class="table table-sm small mb-0">
+            <thead>
+              <tr>
+                <th>Fuel</th>
+                <th>Factor</th>
+                <th>Source Reference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for ef in emission_factors %}
+              <tr data-ef-fuel="{{ ef.fuel_type }}">
+                <td class="fw-semibold">{{ ef.fuel_type }}</td>
+                <td style="width: 170px;">
+                  <div class="input-group input-group-sm">
+                    <input type="number" step="0.01" min="0" class="form-control ef-val" value="{{ ef.factor_kg_co2e_per_unit }}">
+                    <span class="input-group-text">kg/{{ ef.unit }}</span>
+                  </div>
+                </td>
+                <td><input type="text" class="form-control form-control-sm ef-ref" value="{{ ef.source_reference }}"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5">
+    <!-- Security / Admin Password -->
+    <div class="eco-card mb-3">
+      <div class="eco-card-header"><span><i class="bi bi-shield-lock me-1"></i> Account Security</span></div>
+      <div class="eco-card-body">
+        <p class="small text-muted">
+          The default local demonstration account uses <code>admin / admin123</code>. Change your password below before deploying on a shared network.
+        </p>
+        <form method="POST" action="{{ url_for('auth.change_password') }}">
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Current Password</label>
+            <input type="password" name="current_password" class="form-control form-control-sm" required>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">New Password</label>
+            <input type="password" name="new_password" class="form-control form-control-sm" minlength="6" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Confirm New Password</label>
+            <input type="password" name="confirm_password" class="form-control form-control-sm" minlength="6" required>
+          </div>
+          <button type="submit" class="btn btn-sm btn-eco-navy">Update Password</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Demo Dataset Management -->
+    <div class="eco-card">
+      <div class="eco-card-header"><span><i class="bi bi-database-gear me-1"></i> Demonstration Dataset</span></div>
+      <div class="eco-card-body small">
+        <p class="text-muted">
+          Restore the synthetic Bengaluru demonstration dataset (1 depot, 5 mixed-fuel vehicles, 12 collection points, and an initial baseline + optimized route plan).
+        </p>
+        <button type="button" class="btn btn-sm btn-outline-danger" onclick="resetDemoDataAction()">
+          <i class="bi bi-arrow-counterclockwise me-1"></i> Reset Demo Dataset
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function saveSettings() {
+  const settings = {};
+  document.querySelectorAll('.setting-input').forEach(el => {
+    settings[el.dataset.key] = el.value;
+  });
+  const sync_vehicle_prices = document.getElementById('syncVehiclePrices').checked;
+  try {
+    await apiJson('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ settings, sync_vehicle_prices })
+    });
+    showToast('Settings saved to database.', 'success');
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+async function saveFactors() {
+  const rows = document.querySelectorAll('tr[data-ef-fuel]');
+  const factors = Array.from(rows).map(r => ({
+    fuel_type: r.dataset.efFuel,
+    factor_kg_co2e_per_unit: parseFloat(r.querySelector('.ef-val').value),
+    source_reference: r.querySelector('.ef-ref').value.trim()
+  }));
+  try {
+    await apiJson('/api/emission-factors', {
+      method: 'PUT',
+      body: JSON.stringify({ factors, sync_vehicles: true })
+    });
+    showToast('Emission factors saved.', 'success');
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+</script>
+{% endblock %}

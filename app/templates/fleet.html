@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+{% block title %}Fleet Management{% endblock %}
+{% block page_heading %}Fleet Management{% endblock %}
+{% block page_subheading %}Manage municipal waste-collection vehicles, capacities, fuel types, and emission profiles{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div class="small text-muted">
+    Supports Diesel (L/100 km), Petrol (L/100 km), CNG (kg/100 km), and Electric (kWh/100 km) vehicles.
+  </div>
+  <button class="btn btn-eco-primary btn-sm" onclick="openVehicleModal()">
+    <i class="bi bi-plus-lg me-1"></i> Add Vehicle
+  </button>
+</div>
+
+<div class="eco-card">
+  <div class="eco-card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0 small" id="fleetTable">
+        <thead>
+          <tr>
+            <th>Code & Name</th>
+            <th>Reg. Number</th>
+            <th>Type & Fuel</th>
+            <th>Capacity</th>
+            <th>Consumption</th>
+            <th>Unit Price</th>
+            <th>Emission Factor</th>
+            <th>Max Shift</th>
+            <th>Status</th>
+            <th class="text-end">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vehicles %}
+          <tr>
+            <td>
+              <div class="fw-semibold">{{ v.name }}</div>
+              <div class="text-muted" style="font-size:0.75rem;">{{ v.vehicle_code }}</div>
+            </td>
+            <td><code>{{ v.registration_number }}</code></td>
+            <td>
+              <div>{{ v.vehicle_type }}</div>
+              <span class="badge badge-fuel-{{ v.fuel_type }}">{{ v.fuel_type }}</span>
+            </td>
+            <td>{{ v.capacity_kg | int }} kg</td>
+            <td>{{ v.consumption_per_100km }} {{ v.unit_info.consumption_unit }}</td>
+            <td>{{ currency_symbol }}{{ v.fuel_price_per_unit }} {{ v.unit_info.price_unit }}</td>
+            <td>{{ v.emission_factor_per_unit }} kg CO₂e/{{ v.unit_info.unit }}</td>
+            <td>{{ v.max_working_hours }} hrs</td>
+            <td>
+              <button class="btn btn-sm py-0 px-2 {% if v.is_active %}btn-outline-success{% else %}btn-outline-secondary{% endif %}"
+                      onclick="toggleVehicle({{ v.id }})">
+                {% if v.is_active %}Active{% else %}Inactive{% endif %}
+              </button>
+            </td>
+            <td class="text-end text-nowrap">
+              <button class="btn btn-sm btn-outline-primary py-0 px-2" onclick='openVehicleModal({{ v.to_dict() | tojson }})'>
+                <i class="bi bi-pencil"></i>
+              </button>
+              <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteVehicle({{ v.id }}, '{{ v.name | e }}')">
+                <i class="bi bi-trash"></i>
+              </button>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="10" class="text-center text-muted py-4">No vehicles configured. Click "Add Vehicle" to begin.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- Add / Edit Vehicle Modal -->
+<div class="modal fade" id="vehicleModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <form id="vehicleForm" onsubmit="saveVehicle(event)">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold" id="vehicleModalTitle">Add Vehicle</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="vId">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Vehicle Code</label>
+              <input type="text" id="vCode" class="form-control" placeholder="Auto (e.g. VEH-006)">
+            </div>
+            <div class="col-md-8">
+              <label class="form-label small fw-semibold">Vehicle Name *</label>
+              <input type="text" id="vName" class="form-control" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Registration Number *</label>
+              <input type="text" id="vReg" class="form-control" placeholder="KA-01-G-XXXX" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Vehicle Body Type *</label>
+              <input type="text" id="vType" class="form-control" placeholder="Compactor / Tipper / Loader" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Fuel / Energy Type *</label>
+              <select id="vFuelType" class="form-select" onchange="onFuelTypeChange()" required>
+                <option value="Diesel">Diesel (L/100 km)</option>
+                <option value="Petrol">Petrol (L/100 km)</option>
+                <option value="CNG">CNG (kg/100 km)</option>
+                <option value="Electric">Electric (kWh/100 km)</option>
+              </select>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Load Capacity (kg) *</label>
+              <input type="number" id="vCap" class="form-control" min="1" step="1" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Consumption (<span id="lblConsUnit">L/100 km</span>) *</label>
+              <input type="number" id="vCons" class="form-control" min="0.1" step="0.1" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Price ({{ currency_symbol }} <span id="lblPriceUnit">per L</span>) *</label>
+              <input type="number" id="vPrice" class="form-control" min="0" step="0.1" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Emission Factor (kg CO₂e/<span id="lblEfUnit">L</span>) *</label>
+              <input type="number" id="vEf" class="form-control" min="0" step="0.01" required>
+            </div>
+            <div class="col-md-4">
+              <label class="form-label small fw-semibold">Max Working Hours *</label>
+              <input type="number" id="vHours" class="form-control" min="0.5" max="24" step="0.5" value="8.0" required>
+            </div>
+            <div class="col-md-4 d-flex align-items-end">
+              <div class="form-check form-switch mb-2">
+                <input class="form-check-input" type="checkbox" id="vActive" checked>
+                <label class="form-check-label small fw-semibold" for="vActive">Active / Available</label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-eco-primary">Save Vehicle</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DEFAULT_EF = {{ emission_factors | tojson }};
+const DEFAULT_PRICES = {
+  Diesel: {{ settings.get('diesel_price', 90.0) }},
+  Petrol: {{ settings.get('petrol_price', 102.0) }},
+  CNG: {{ settings.get('cng_price', 82.0) }},
+  Electric: {{ settings.get('electricity_price', 8.5) }}
+};
+const UNIT_LABELS = {
+  Diesel: { c: 'L/100 km', p: 'per L', u: 'L' },
+  Petrol: { c: 'L/100 km', p: 'per L', u: 'L' },
+  CNG: { c: 'kg/100 km', p: 'per kg', u: 'kg' },
+  Electric: { c: 'kWh/100 km', p: 'per kWh', u: 'kWh' }
+};
+
+let vehicleModal;
+document.addEventListener('DOMContentLoaded', () => {
+  vehicleModal = new bootstrap.Modal(document.getElementById('vehicleModal'));
+});
+
+function updateUnitLabels(ft) {
+  const info = UNIT_LABELS[ft] || UNIT_LABELS.Diesel;
+  document.getElementById('lblConsUnit').textContent = info.c;
+  document.getElementById('lblPriceUnit').textContent = info.p;
+  document.getElementById('lblEfUnit').textContent = info.u;
+}
+
+function onFuelTypeChange() {
+  const ft = document.getElementById('vFuelType').value;
+  updateUnitLabels(ft);
+  if (!document.getElementById('vId').value) {
+    document.getElementById('vPrice').value = DEFAULT_PRICES[ft] ?? 90.0;
+    document.getElementById('vEf').value = (DEFAULT_EF[ft] && DEFAULT_EF[ft].factor_kg_co2e_per_unit) ?? 2.68;
+  }
+}
+
+function openVehicleModal(v = null) {
+  document.getElementById('vehicleModalTitle').textContent = v ? 'Edit Vehicle' : 'Add Vehicle';
+  document.getElementById('vId').value = v ? v.id : '';
+  document.getElementById('vCode').value = v ? v.vehicle_code : '';
+  document.getElementById('vName').value = v ? v.name : '';
+  document.getElementById('vReg').value = v ? v.registration_number : '';
+  document.getElementById('vType').value = v ? v.vehicle_type : 'Medium Tipper';
+  document.getElementById('vFuelType').value = v ? v.fuel_type : 'Diesel';
+  document.getElementById('vCap').value = v ? v.capacity_kg : 2000;
+  document.getElementById('vCons').value = v ? v.consumption_per_100km : 22.0;
+  document.getElementById('vPrice').value = v ? v.fuel_price_per_unit : DEFAULT_PRICES.Diesel;
+  document.getElementById('vEf').value = v ? v.emission_factor_per_unit : (DEFAULT_EF.Diesel?.factor_kg_co2e_per_unit || 2.68);
+  document.getElementById('vHours').value = v ? v.max_working_hours : 8.0;
+  document.getElementById('vActive').checked = v ? v.is_active : true;
+  updateUnitLabels(document.getElementById('vFuelType').value);
+  vehicleModal.show();
+}
+
+async function saveVehicle(e) {
+  e.preventDefault();
+  const id = document.getElementById('vId').value;
+  const payload = {
+    vehicle_code: document.getElementById('vCode').value.trim(),
+    name: document.getElementById('vName').value.trim(),
+    registration_number: document.getElementById('vReg').value.trim(),
+    vehicle_type: document.getElementById('vType').value.trim(),
+    fuel_type: document.getElementById('vFuelType').value,
+    capacity_kg: parseFloat(document.getElementById('vCap').value),
+    consumption_per_100km: parseFloat(document.getElementById('vCons').value),
+    fuel_price_per_unit: parseFloat(document.getElementById('vPrice').value),
+    emission_factor_per_unit: parseFloat(document.getElementById('vEf').value),
+    max_working_hours: parseFloat(document.getElementById('vHours').value),
+    is_active: document.getElementById('vActive').checked
+  };
+  try {
+    if (id) {
+      await apiJson(`/api/vehicles/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
+      showToast('Vehicle updated.', 'success');
+    } else {
+      await apiJson('/api/vehicles', { method: 'POST', body: JSON.stringify(payload) });
+      showToast('Vehicle added.', 'success');
+    }
+    vehicleModal.hide();
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+async function toggleVehicle(id) {
+  try {
+    await apiJson(`/api/vehicles/${id}/toggle`, { method: 'POST' });
+    window.location.reload();
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+
+async function deleteVehicle(id, name) {
+  if (!confirm(`Delete vehicle "${name}"?`)) return;
+  try {
+    await apiJson(`/api/vehicles/${id}`, { method: 'DELETE' });
+    showToast('Vehicle deleted.', 'success');
+    setTimeout(() => window.location.reload(), 400);
+  } catch (err) {
+    showToast(err.message, 'danger');
+  }
+}
+</script>
+{% endblock %}
